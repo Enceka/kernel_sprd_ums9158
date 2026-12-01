@@ -9,6 +9,8 @@
 #include <linux/io.h>
 #include <linux/interrupt.h>
 #include <linux/clk.h>
+#include <linux/mutex.h>
+#include <linux/sysfs.h>
 
 #define SPRD_KPD_CTRL			0x0
 #define SPRD_KPD_INT_EN			0x4
@@ -58,6 +60,8 @@
 #define SPRD_KPD_COLS_MAX		8
 #define SPRD_KPD_ROWS_SHIFT		16
 #define SPRD_KPD_COLS_SHIFT		8
+#define SPRD_KPD_MIN_DEBOUNCE_MS		1
+#define SPRD_KPD_MAX_DEBOUNCE_MS		100
 
 #define SPRD_CAP_WAKEUP			BIT(0)
 #define SPRD_CAP_LONG_KEY		BIT(1)
@@ -70,6 +74,8 @@ struct sprd_keypad_data {
 	u32 num_cols;
 	u32 capabilities;
 	u32 debounce_ms;
+	struct mutex lock;
+	bool suspended;
 	void __iomem *base;
 	struct input_dev *input_dev;
 	struct clk *enable;
@@ -161,6 +167,54 @@ static u32 sprd_keypad_time_to_counter(u32 array_size, u32 time_ms)
 	return value;
 }
 
+static ssize_t debounce_interval_show(struct device *dev,
+				      struct device_attribute *attr, char *buf)
+{
+	struct sprd_keypad_data *data = dev_get_drvdata(dev);
+	ssize_t count;
+
+	mutex_lock(&data->lock);
+	count = sysfs_emit(buf, "%u\n", data->debounce_ms);
+	mutex_unlock(&data->lock);
+
+	return count;
+}
+
+static ssize_t debounce_interval_store(struct device *dev,
+				       struct device_attribute *attr,
+				       const char *buf, size_t count)
+{
+	struct sprd_keypad_data *data = dev_get_drvdata(dev);
+	u32 debounce_ms, value;
+	int ret;
+
+	ret = kstrtou32(buf, 10, &debounce_ms);
+	if (ret)
+		return ret;
+	if (debounce_ms < SPRD_KPD_MIN_DEBOUNCE_MS ||
+	    debounce_ms > SPRD_KPD_MAX_DEBOUNCE_MS)
+		return -EINVAL;
+
+	mutex_lock(&data->lock);
+	data->debounce_ms = debounce_ms;
+	if (!data->suspended) {
+		value = sprd_keypad_time_to_counter(data->num_rows *
+						  data->num_cols, debounce_ms);
+		writel_relaxed(value, data->base + SPRD_KPD_DEBOUNCE_CNT);
+	}
+	mutex_unlock(&data->lock);
+
+	return count;
+}
+
+static DEVICE_ATTR_RW(debounce_interval);
+
+static struct attribute *sprd_keypad_attrs[] = {
+	&dev_attr_debounce_interval.attr,
+	NULL,
+};
+ATTRIBUTE_GROUPS(sprd_keypad);
+
 static int sprd_keypad_hw_init(struct sprd_keypad_data *data)
 {
 	u32 value;
@@ -202,8 +256,12 @@ static int __maybe_unused sprd_keypad_suspend(struct device *dev)
 {
 	struct sprd_keypad_data *data = dev_get_drvdata(dev);
 
-	if (!device_may_wakeup(dev))
+	mutex_lock(&data->lock);
+	if (!device_may_wakeup(dev)) {
 		sprd_keypad_disable(data);
+		data->suspended = true;
+	}
+	mutex_unlock(&data->lock);
 
 	return 0;
 }
@@ -213,13 +271,18 @@ static int __maybe_unused sprd_keypad_resume(struct device *dev)
 	struct sprd_keypad_data *data = dev_get_drvdata(dev);
 	int ret = 0;
 
-	if (!device_may_wakeup(dev)) {
+	mutex_lock(&data->lock);
+	if (data->suspended) {
 		ret = sprd_keypad_enable(data);
 		if (ret)
-			return ret;
+			goto unlock;
 		ret = sprd_keypad_hw_init(data);
+		if (!ret)
+			data->suspended = false;
 	}
 
+unlock:
+	mutex_unlock(&data->lock);
 	return ret;
 }
 
@@ -283,6 +346,8 @@ static int sprd_keypad_probe(struct platform_device *pdev)
 	data = devm_kzalloc(&pdev->dev, sizeof(*data), GFP_KERNEL);
 	if (!data)
 		return -ENOMEM;
+
+	mutex_init(&data->lock);
 
 	res = platform_get_resource(pdev, IORESOURCE_MEM, 0);
 	data->base = devm_ioremap_resource(&pdev->dev, res);
@@ -404,6 +469,7 @@ static struct platform_driver sprd_keypad_driver = {
 		.owner = THIS_MODULE,
 		.of_match_table = sprd_keypad_match,
 		.pm = &sprd_keypad_pm_ops,
+		.dev_groups = sprd_keypad_groups,
 	},
 	.probe = sprd_keypad_probe,
 	.remove = sprd_keypad_remove,
