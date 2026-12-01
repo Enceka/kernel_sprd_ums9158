@@ -593,7 +593,7 @@ status = "okay";
 			 <&aonapb_gate CLK_KPD_RTC_EB>;
 		keypad,num-rows = <4>;
 		keypad,num-columns = <7>;
-		debounce-interval = <5>;
+		debounce-interval = <20>;
 		linux,keymap = <
 			0x0000009e 0x00010004 0x00020007 0x0003000a
 			0x0004020b 0x00060067 0x01000161 0x0102006c
