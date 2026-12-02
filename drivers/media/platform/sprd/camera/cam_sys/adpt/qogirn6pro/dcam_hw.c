@@ -31,7 +31,7 @@
 
 static uint32_t g_ltm_bypass = 1;
 static atomic_t clk_users;
-extern contr_cap_eof;
+extern uint32_t contr_cap_eof;
 static int dcamhw_force_copy(void *handle, void *arg);
 static uint32_t dcam_fbc_store_base[DCAM_FBC_PATH_NUM] = {
 	DCAM_YUV_FBC_SCAL_BASE,
