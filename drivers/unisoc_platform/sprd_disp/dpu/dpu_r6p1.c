@@ -22,6 +22,7 @@
 #include "sprd_crtc.h"
 #include "sprd_plane.h"
 #include "sprd_dsi_panel.h"
+#include "dsi/sprd_dsi_hal.h"
 #include "dpu_r6px_scale_param.h"
 #include <../drivers/trusty/trusty.h>
 
@@ -1981,6 +1982,13 @@ static int dpu_vrr_cmd(struct dpu_context *ctx)
 	return 0;
 }
 
+static bool dpu_st7365p_vrr(struct sprd_dpu *dpu, struct sprd_panel *panel)
+{
+	return dpu->ctx.vrr_enabled &&
+	       dpu->dsi->ctx.work_mode == DSI_MODE_VIDEO &&
+	       of_node_name_eq(panel->info.of_node, "lcd_st7365p_mipi_hdp");
+}
+
 static int dpu_vrr_video(struct dpu_context *ctx)
 {
 	struct sprd_dpu *dpu = (struct sprd_dpu *)container_of(ctx,
@@ -2004,6 +2012,12 @@ static int dpu_vrr_video(struct dpu_context *ctx)
 	mutex_lock(&ctx->vrr_lock);
 
 	reg_val = ctx->vm.vfront_porch;
+	/*
+	 * ST7365P modes share the line timing but use different VFPs.
+	 * Keep the DSI host and the DPU on the same frame length.
+	 */
+	if (dpu_st7365p_vrr(dpu, panel))
+		dsi_hal_dpi_vfp(dpu->dsi, reg_val);
 	DPU_REG_WR(ctx->base + REG_DPI_VFP, reg_val);
 	DRM_INFO("dpu vrr changed, set vfp to %d\n", reg_val);
 	dpu->crtc->fps_mode_changed = false;
@@ -2400,7 +2414,9 @@ static void dpu_dpi_init(struct dpu_context *ctx)
 			}
 		}
 	} else {
-		if (dpu->crtc->fps_mode_changed && (dpu->mode.type == DRM_MODE_TYPE_DRIVER)) {
+		if (dpu->crtc->fps_mode_changed &&
+		    dpu->mode.type == DRM_MODE_TYPE_DRIVER &&
+		    !dpu_st7365p_vrr(dpu, panel)) {
 			drm_display_mode_to_videomode(&info->mode, &vm);
 		} else if (dpu->mode.type & DRM_MODE_TYPE_USERDEF) {
 			drm_display_mode_to_videomode(&info->mode, &vm);
