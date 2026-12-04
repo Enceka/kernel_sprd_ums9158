@@ -36,8 +36,8 @@
 							hsync-len = <0x14>;
 							vfront-porch = <0x0a>;
 							vback-porch = <0x0a>;
-							hfront-porch = <0x5f>;
-							hback-porch = <0x5f>;
+							hfront-porch = <84>;
+							hback-porch = <84>;
 							vactive = <0x1e0>;
 							hactive = <0x140>;
 							clock-frequency = <0xf42400>;
